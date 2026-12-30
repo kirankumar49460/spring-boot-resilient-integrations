@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payment_demo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for local Compose usage}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payment_demo -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  mock-payment-provider:
+    build:
+      context: .
+      dockerfile: mock-payment-provider/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      DATABASE_URL: jdbc:postgresql://postgres:5432/payments
+      DATABASE_USERNAME: payment_demo
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for local Compose usage}
+      MOCK_PROVIDER_OAUTH_CLIENT_ID: ${MOCK_OAUTH_CLIENT_ID:-payment-service}
+      MOCK_OAUTH_CLIENT_SECRET: ${MOCK_OAUTH_CLIENT_SECRET:?Set MOCK_OAUTH_CLIENT_SECRET for local Compose usage}
+      MOCK_PROVIDER_SCENARIO: ${MOCK_PROVIDER_SCENARIO:-SUCCESS}
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: payment-service/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      DATABASE_URL: jdbc:postgresql://postgres:5432/payments
+      DATABASE_USERNAME: payment_demo
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for local Compose usage}
+      PAYMENT_PROVIDER_BASE_URL: http://mock-payment-provider:8081
+      MOCK_OAUTH_TOKEN_URI: http://mock-payment-provider:8081/oauth/token
+      MOCK_OAUTH_CLIENT_ID: ${MOCK_OAUTH_CLIENT_ID:-payment-service}
+      MOCK_OAUTH_CLIENT_SECRET: ${MOCK_OAUTH_CLIENT_SECRET:?Set MOCK_OAUTH_CLIENT_SECRET for local Compose usage}
+      PAYMENT_LOCAL_API_USERNAME: ${PAYMENT_LOCAL_API_USERNAME:?Set PAYMENT_LOCAL_API_USERNAME for local Compose usage}
+      PAYMENT_LOCAL_API_PASSWORD: ${PAYMENT_LOCAL_API_PASSWORD:?Set PAYMENT_LOCAL_API_PASSWORD for local Compose usage}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-payment-provider:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  postgres_data:
